@@ -1,7 +1,8 @@
 // ScrollCurve.swift — Velocity-based acceleration for raw HID tick counts.
 //
 // Each HID report feeds `scale(ticks:, now:)` which returns a fractional
-// pixel delta. Slow input (≤ `threshold` ticks/sec) is passed through 1:1;
+// pixel delta. Velocity is measured over a trailing time window (see
+// `windowSec`). Slow input (≤ `threshold` ticks/sec) is passed through 1:1;
 // faster input gets amplified by a power curve, capped at `maxMultiplier`.
 //
 // To tune feel: edit the stored-property defaults, or tweak whichever
@@ -9,7 +10,6 @@
 // shape entirely, replace the body of `multiplier(for:)`.
 
 import Foundation
-import CoreFoundation
 
 struct ScrollCurve {
     enum Mode {
@@ -37,46 +37,57 @@ struct ScrollCurve {
     // Hard ceiling on amplification so a fast spin doesn't teleport the view.
     var maxMultiplier: Double = 12.0
 
-    // EMA weight on each new velocity sample. Higher = more responsive but
-    // jitterier; lower = smoother but laggy. 0.3 is a reasonable starting
-    // point for HID reports arriving every few milliseconds.
-    var smoothing: Double = 0.3
+    // Velocity is total ticks seen in the trailing window, divided by the
+    // window length. Unlike a per-report |ticks|/dt estimate, this can't be
+    // spiked by two reports arriving close together (BLE batching, encoder
+    // jitter against USB polling): the estimate is bounded by the ticks that
+    // actually happened. Longer = steadier but slower to ramp up and down;
+    // shorter = more responsive but noisier. Samples older than the window
+    // drop out, so an idle gap resets velocity to zero on its own.
+    // 150 ms: at slow speeds (~30 ticks/s) the window holds ~4–5 ticks, so
+    // one early tick barely moves the estimate; a fast spin still reaches
+    // 5× within ~85 ms. 80 ms left a visible 1.4× bump per jittered tick.
+    var windowSec: Double = 0.15
 
-    // If this long passes with no reports, the next report is treated as
-    // fresh motion (EMA reset to zero). Prevents a stale "fast" velocity
-    // from coloring the first tick of a new gesture.
-    var idleResetSec: Double = 0.15
-
-    private var smoothedVelocity: Double = 0
-    private var lastReportTime: CFAbsoluteTime = 0
+    private struct Sample {
+        let time: TimeInterval
+        let ticks: Int
+    }
+    private var samples: [Sample] = []
 
     // Returns a fractional pixel delta for this report's tick count.
+    // `now` is a monotonic timestamp in seconds — ideally the HID report's
+    // own arrival time, not the time the callback ran.
     // The caller owns sub-pixel accumulation and rounding.
-    mutating func scale(ticks: Int, now: CFAbsoluteTime) -> Double {
+    mutating func scale(ticks: Int, now: TimeInterval) -> Double {
         if ticks == 0 { return 0 }
 
         if mode == .linear {
             return Double(ticks) * linearGain
         }
 
-        let dt = now - lastReportTime
-        lastReportTime = now
-
-        if dt <= 0 || dt > idleResetSec {
-            smoothedVelocity = 0
+        // Clock went backwards (shouldn't happen with a monotonic source):
+        // drop history rather than compute a nonsense window.
+        if let last = samples.last, now < last.time {
+            samples.removeAll()
         }
 
-        let instant = dt > 0 ? Double(abs(ticks)) / dt : 0
-        smoothedVelocity = smoothing * instant + (1 - smoothing) * smoothedVelocity
+        samples.append(Sample(time: now, ticks: abs(ticks)))
+        let cutoff = now - windowSec
+        while let first = samples.first, first.time <= cutoff {
+            samples.removeFirst()
+        }
 
-        return Double(ticks) * multiplier(for: smoothedVelocity)
+        let windowTicks = samples.reduce(0) { $0 + $1.ticks }
+        let velocity = Double(windowTicks) / windowSec
+
+        return Double(ticks) * multiplier(for: velocity)
     }
 
     // Clear velocity state — call on device attach / transport switch so
     // stale timing from a previous session can't leak into the first tick.
     mutating func reset() {
-        smoothedVelocity = 0
-        lastReportTime = 0
+        samples.removeAll()
     }
 
     // The curve. Replace the body to change feel.

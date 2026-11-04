@@ -42,7 +42,7 @@ class DeviceMonitor {
     private var pixelAccumY: Double = 0
     private var pixelAccumX: Double = 0
 
-    // Per-axis velocity curves. Each tracks its own EMA so vertical and
+    // Per-axis velocity curves. Each tracks its own velocity window so vertical and
     // horizontal motion don't contaminate each other's acceleration.
     private var wheelCurve = ScrollCurve()
     private var hpanCurve = ScrollCurve()
@@ -170,15 +170,20 @@ class DeviceMonitor {
 
         // Register a report callback on EVERY matching device. Only the
         // active device actually gets synthesized events; see handleReport.
+        // The timestamped variant gives each report's arrival time (mach
+        // absolute time) rather than when our runloop got around to it, so
+        // a main-thread stall can't compress queued reports into a burst
+        // that reads as a velocity spike.
         let refSelf = Unmanaged.passUnretained(self).toOpaque()
-        IOHIDDeviceRegisterInputReportCallback(
+        IOHIDDeviceRegisterInputReportWithTimeStampCallback(
             device, &reportBuffer, reportBuffer.count,
-            { context, result, sender, type, reportID, report, length in
+            { context, result, sender, type, reportID, report, length, timeStamp in
                 let monitor = Unmanaged<DeviceMonitor>.fromOpaque(context!).takeUnretainedValue()
                 guard let sender = sender else { return }
                 let senderDev = Unmanaged<IOHIDDevice>.fromOpaque(sender).takeUnretainedValue()
                 if senderDev === monitor.device {
-                    monitor.handleReport(reportID: reportID, report: report, length: length)
+                    monitor.handleReport(reportID: reportID, report: report, length: length,
+                                         timeStamp: timeStamp)
                 }
             },
             refSelf
@@ -229,7 +234,7 @@ class DeviceMonitor {
         firstReportLogged = false  // re-log first report after a transport switch
         // Drop any residual sub-pixel remainder and stale velocity from the
         // previous transport so a switch doesn't emit a phantom pixel or
-        // carry an old EMA into the first new tick.
+        // carry an old velocity window into the first new tick.
         pixelAccumY = 0; pixelAccumX = 0
         wheelCurve.reset(); hpanCurve.reset()
         onConnectionChanged?(true)
@@ -260,7 +265,8 @@ class DeviceMonitor {
 
     // Parse a HID input report from the active device and emit a scaled
     // pixel-unit scroll CGEvent. Only Report ID 3 carries scroll data.
-    private func handleReport(reportID: UInt32, report: UnsafeMutablePointer<UInt8>, length: Int) {
+    private func handleReport(reportID: UInt32, report: UnsafeMutablePointer<UInt8>, length: Int,
+                              timeStamp: UInt64) {
         if !firstReportLogged {
             firstReportLogged = true
             let n = min(length, 16)
@@ -274,7 +280,7 @@ class DeviceMonitor {
         let wheelTicks = Int16(bitPattern: UInt16(report[1]) | (UInt16(report[2]) << 8))
         let hpanTicks  = Int16(bitPattern: UInt16(report[3]) | (UInt16(report[4]) << 8))
 
-        let now = CFAbsoluteTimeGetCurrent()
+        let now = machSeconds(timeStamp != 0 ? timeStamp : mach_absolute_time())
         pixelAccumY += wheelCurve.scale(ticks: Int(wheelTicks), now: now)
         pixelAccumX += hpanCurve.scale(ticks: Int(hpanTicks), now: now)
 
@@ -290,6 +296,19 @@ class DeviceMonitor {
 
         let sign: Double = invertDirection ? -1 : 1
         emitScrollEvent(pixelY: Int32(emitY * sign), pixelX: Int32(emitX * sign))
+    }
+
+    // Mach absolute time → seconds. The timebase is fixed for the life of
+    // the process, so query it once.
+    private static let timebase: mach_timebase_info_data_t = {
+        var info = mach_timebase_info_data_t()
+        mach_timebase_info(&info)
+        return info
+    }()
+
+    private func machSeconds(_ t: UInt64) -> TimeInterval {
+        let tb = DeviceMonitor.timebase
+        return Double(t) * Double(tb.numer) / Double(tb.denom) / 1e9
     }
 
     // Construct and post a pixel-unit scroll CGEvent at the current cursor.
