@@ -2,6 +2,8 @@
 
 macOS companion app for the [Engineer Bo Full Scroll Dial](https://www.engineerbo.com/) — a high-resolution USB/Bluetooth rotary encoder.
 
+> **You probably don't need this app anymore.** Newer dial firmware ships with sensible default scroll speed, and Engineer Bo now provides an official configuration app for tuning the dial. BoDial was written when the stock behavior was unusably fast. Version 1.2.2 still works with the new firmware, but its acceleration curve was tuned for the original firmware and scrolls very slowly on newer firmware. BoDial is no longer actively developed.
+
 BoDial takes exclusive ownership of the dial and delivers smooth per-pixel scroll events with velocity-based acceleration: slow turns stay pixel-precise (1 tick → 1 pixel), faster spins amplify automatically so long scrolls don't require winding forever. The OS's default interpretation of the dial as a standard mouse wheel makes it unusably sensitive (a light touch scrolls pages); BoDial replaces that with an adaptive curve tuned for the dial's resolution.
 
 A linear mode (with an adjustable 1%–500% gain) is available for users who prefer predictable fixed scaling, and direction can be inverted per-device.
@@ -52,7 +54,9 @@ Reports declared by the device:
 |----|------|---------|-------|
 | 1 | Input | 3 bytes: buttons (5 bits + 3 pad), X (i8), Y (i8) | Standard mouse layout. Five button bits declared, only one physical. BoDial ignores this report — the button is consumed by firmware-side gestures. |
 | 2 | Feature (R/W) | 1 byte: vert mult (2 b) + horiz mult (2 b) + 4 b pad | HID 1.11 *Resolution Multiplier* — host→device toggle for coarse vs. hi-res wheel reporting. BoDial does not touch it; the dial already emits 16-bit deltas. |
-| 3 | Input | 4 bytes: wheel (i16-LE), AC Pan (i16-LE) | The scroll data BoDial parses. |
+| 3 | Input | 4 bytes: wheel (i16-LE), AC Pan (i16-LE) | Scroll data on original firmware. BoDial parses it. |
+| 4 | Input | 3 bytes: same as Report 1 | Newer firmware only: a second mouse collection. BoDial ignores it. |
+| 5 | Input | 4 bytes: wheel (i16-LE), AC Pan (i16-LE) | Newer firmware only: scroll data in the second collection, with no resolution multiplier. The dial sends its scroll data here instead of Report 3. BoDial parses it the same way. |
 
 The firmware exposes no vendor-specific page and no settings reports. The button's three gestures (sensitivity cycle, direction toggle, Bluetooth bond wipe) live entirely in firmware; the host has no way to query the dial's current sensitivity preset or direction setting. Adding host visibility into firmware state would require a vendor-specific report in a future firmware revision.
 
