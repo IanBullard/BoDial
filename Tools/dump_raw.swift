@@ -52,10 +52,10 @@ let callback: IOHIDReportCallback = { context, result, sender, type, reportID, r
     let hex = data.map { String(format: "%02x", $0) }.joined(separator: " ")
 
     // Note: reportBuffer includes report ID at byte 0, payload starts at byte 1
-    if reportID == 3 && reportLength >= 5 {
+    if (reportID == 3 || reportID == 5) && reportLength >= 5 {
         let wheel = Int16(bitPattern: UInt16(data[1]) | (UInt16(data[2]) << 8))
         let hpan  = Int16(bitPattern: UInt16(data[3]) | (UInt16(data[4]) << 8))
-        print("SCROLL  wheel=\(String(format: "%+6d", wheel))  hpan=\(String(format: "%+6d", hpan))  raw=[\(hex)]")
+        print("SCROLL\(reportID) wheel=\(String(format: "%+6d", wheel))  hpan=\(String(format: "%+6d", hpan))  raw=[\(hex)]")
     } else if reportID == 1 && reportLength >= 4 {
         let buttons = data[1]
         let x = Int8(bitPattern: data[2])

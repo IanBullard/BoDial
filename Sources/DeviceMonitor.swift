@@ -2,7 +2,7 @@
 //
 // Opens the device with kIOHIDOptionsTypeSeizeDevice, so the OS HID driver
 // stops generating scroll CGEvents from it. We parse raw HID reports
-// (Report ID 3: bytes 1-2 wheel, bytes 3-4 horizontal pan, both signed
+// (Report ID 3 or 5: bytes 1-2 wheel, bytes 3-4 horizontal pan, both signed
 // 16-bit little-endian), scale by the sensitivity factor with a sub-pixel
 // accumulator, and post pixel-unit scroll CGEvents directly at the
 // session tap point.
@@ -264,7 +264,7 @@ class DeviceMonitor {
     }
 
     // Parse a HID input report from the active device and emit a scaled
-    // pixel-unit scroll CGEvent. Only Report ID 3 carries scroll data.
+    // pixel-unit scroll CGEvent. Report IDs 3 and 5 carry scroll data.
     private func handleReport(reportID: UInt32, report: UnsafeMutablePointer<UInt8>, length: Int,
                               timeStamp: UInt64) {
         if !firstReportLogged {
@@ -275,7 +275,10 @@ class DeviceMonitor {
             log.notice("First report: id=\(reportID, privacy: .public) len=\(length, privacy: .public) bytes=\(hex, privacy: .public)")
         }
 
-        guard reportID == 3, length >= 5 else { return }
+        // Report 3 (original firmware) and Report 5 (newer firmware, second
+        // mouse collection without a resolution multiplier) share the same
+        // layout: wheel i16-LE, AC Pan i16-LE.
+        guard reportID == 3 || reportID == 5, length >= 5 else { return }
 
         let wheelTicks = Int16(bitPattern: UInt16(report[1]) | (UInt16(report[2]) << 8))
         let hpanTicks  = Int16(bitPattern: UInt16(report[3]) | (UInt16(report[4]) << 8))

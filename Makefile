@@ -3,7 +3,7 @@ SOURCES  = $(wildcard Sources/*.swift)
 BUILD    = build
 BUNDLE   = $(BUILD)/$(APP_NAME).app
 BINARY   = $(BUNDLE)/Contents/MacOS/$(APP_NAME)
-VERSION  = 1.2.1
+VERSION  = 1.2.2
 
 # Minimum macOS version — matches Info.plist
 MIN_MACOS = 13.0
